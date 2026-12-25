@@ -9,7 +9,7 @@ Usage:
 """
 from __future__ import annotations
 
-import argparse, hashlib, importlib.util, json, shutil, subprocess, sys, time
+import argparse, hashlib, importlib.util, json, os, shutil, subprocess, sys, time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -28,6 +28,41 @@ def sha256_file(p: Path, chunk=1 << 20) -> str:
     return h.hexdigest()[:16]
 
 
+# Source masters are multi-GB and never edited in place, but every engine run used to re-read them
+# in full, once per config key that names them. Remember their hash per (path, inode, size, mtime,
+# ctime). Small files (cuts.json, captions, music) are always re-read.
+BIG_FILE = 64 * 1024 * 1024
+_hash_cache: dict = {}
+_hash_cache_path: Path | None = None
+
+
+def load_hash_cache(path: Path) -> None:
+    global _hash_cache, _hash_cache_path
+    _hash_cache_path = path
+    try:
+        _hash_cache = dict(json.loads(path.read_text()))
+    except (OSError, ValueError, TypeError):
+        _hash_cache = {}
+
+
+def sha256_source(p: Path) -> str:
+    st = p.stat()
+    if st.st_size < BIG_FILE:
+        return sha256_file(p)
+    key = str(p.resolve())
+    stamp = [st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns]
+    entry = _hash_cache.get(key)
+    if isinstance(entry, dict) and entry.get("stamp") == stamp:
+        return entry["sha"]
+    sha = sha256_file(p)
+    _hash_cache[key] = {"stamp": stamp, "sha": sha}
+    if _hash_cache_path:
+        tmp = _hash_cache_path.with_suffix(f".{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(_hash_cache, indent=1))
+        tmp.replace(_hash_cache_path)
+    return sha
+
+
 def hash_json(obj) -> str:
     return hashlib.sha256(json.dumps(obj, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
@@ -38,7 +73,7 @@ def hash_path_or_value(v, base: Path) -> str:
         p = Path(v)
         if not p.is_absolute(): p = base / v
         if p.exists() and p.is_file():
-            return f"file:{sha256_file(p)}"
+            return f"file:{sha256_source(p)}"
     return f"val:{hash_json(v)}"
 
 
@@ -252,6 +287,7 @@ def main():
     work.mkdir(exist_ok=True)
     stages_cache = work / "stages"
     stages_cache.mkdir(exist_ok=True)
+    load_hash_cache(stages_cache / "source_hashes.json")
 
     print(f"[render] project={project.name} pipeline={pipeline_name} stages={'→'.join(stages_order)}")
 
