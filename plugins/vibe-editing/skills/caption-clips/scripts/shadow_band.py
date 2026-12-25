@@ -18,6 +18,10 @@ MEASURE_H = 480
 # gblur is a recursive filter with an exponential tail (~exp(-1.41*d/sigma)), so it needs more
 # room than a true Gaussian before the tail rounds to zero.
 PAD_SIGMAS = 9
+# A wide blur has no fine detail left, so it can be drawn and blurred at 1/SHRINK size and scaled
+# back up. Narrower blurs (small captions, 1080p) stay at full size. 1 turns this off.
+SHRINK = 4
+MIN_SHRINK_SIGMA = 16
 
 
 def _filter_path(p) -> str:
@@ -52,15 +56,16 @@ def shadow_band(ass_paths, fontsdir, width, height, fps, duration, max_sigma):
         if not spans:
             return 0, height
         pad = PAD_SIGMAS * max_sigma
-        top = max(0, int(min(s[0] for s in spans) - pad)) // 2 * 2
-        bottom = min(height, -(-int(max(s[1] for s in spans) + pad) // 2) * 2)
+        step = 2 * SHRINK   # still even after shrinking
+        top = max(0, int(min(s[0] for s in spans) - pad)) // step * step
+        bottom = min(height, -(-int(max(s[1] for s in spans) + pad) // step) * step)
         return top, bottom - top
     except Exception as e:
         print(f"shadow band: measuring failed ({e}); blurring the full frame")
         return 0, height
 
 
-def shadow_graph(layers, text_ass, fontsdir, band):
+def shadow_graph(layers, text_ass, fontsdir, band, width):
     """filter_complex for the shadow layers (first = underneath) plus crisp text -> [final].
 
     layers: dicts with ass, sigma, intensity, dx, dy.
@@ -73,10 +78,15 @@ def shadow_graph(layers, text_ass, fontsdir, band):
              f"[solid]{crop},drawbox=c=black:t=fill,format=yuva444p,split={n}"
              + "".join(f"[s{i}]" for i in range(n))]
     for i, l in enumerate(layers):
+        k = SHRINK if l["sigma"] >= MIN_SHRINK_SIGMA and not (width % SHRINK or h % SHRINK or y % SHRINK) else 1
+        # libass scales the .ass to whatever frame it draws on, so its coordinates need no changes.
+        down = f"scale=iw/{k}:ih/{k}:flags=neighbor," if k > 1 else ""
+        up = f",scale={width}:{h}:flags=bicubic" if k > 1 else ""
         parts += [
             # The .ass is drawn on the full frame (its coordinates are frame-relative), then cropped.
-            f"[b{i}]drawbox=c=black:t=fill,ass='{_filter_path(l['ass'])}':fontsdir='{fontsdir}',{crop},"
-            f"gblur=sigma={l['sigma']},curves=all='0/0 1/{l['intensity']:.2f}'[g{i}]",
+            f"[b{i}]{down}drawbox=c=black:t=fill,ass='{_filter_path(l['ass'])}':fontsdir='{fontsdir}',"
+            f"crop=iw:{h // k}:0:{y // k},gblur=sigma={l['sigma'] / k},"
+            f"curves=all='0/0 1/{l['intensity']:.2f}'{up}[g{i}]",
             f"[s{i}][g{i}]alphamerge[l{i}]",
             f"[v{i}][l{i}]overlay=x={l['dx']}:y={l['dy'] + y}:format=auto:shortest=1[v{i + 1}]"]
     parts.append(f"[v{n}]ass='{_filter_path(text_ass)}':fontsdir='{fontsdir}'[final]")

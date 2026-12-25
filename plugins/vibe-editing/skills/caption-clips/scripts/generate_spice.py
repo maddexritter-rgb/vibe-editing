@@ -695,7 +695,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             # One white blob (from the shadow ASS) -> two independently blurred/offset layers:
             #   WIDE (soft, underneath) then TIGHT (dense, on top) -> crisp text on top.
             # Each layer: gblur(sigma) -> curves(intensity) -> alphamerge w/ solid black -> overlay(dx,dy).
-            # Only the strip captions occupy is blurred (see shadow_band.py); the output is unchanged.
+            # Only the strip captions occupy is blurred (see shadow_band.py), wide blurs at quarter size.
             from shadow_band import shadow_band, shadow_graph
             layers = [dict(ass=shadow_ass_path, sigma=pr_sh_sigma, intensity=pr_sh_intensity,
                            dx=pr_sh_dx, dy=pr_sh_dy)]
@@ -709,7 +709,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             band = shadow_band([l["ass"] for l in layers], fdir, W, H, fps, dur,
                                max(l["sigma"] for l in layers))
             print(f"premiere gblur: shading rows {band[0]}-{band[0] + band[1]} of {H}")
-            fc = shadow_graph(layers, text_ass_path, fdir, band)
+            fc = shadow_graph(layers, text_ass_path, fdir, band, W)
             r = subprocess.run([
                 "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
                 "-i", str(a.burn),
