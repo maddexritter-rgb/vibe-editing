@@ -33,6 +33,7 @@ SCENE-SPLIT (--scene-split):
 """
 # ── vibe-editing portable path bootstrap (auto-inserted) ──
 import os as _os, sys as _sys
+import pathlib as _pl
 def _acq_root():
     r = _os.environ.get("VIBE_PIPELINE_ROOT") or _os.environ.get("CLAUDE_PLUGIN_ROOT")
     if r and _os.path.isdir(_os.path.join(r, ".claude-plugin")):
@@ -128,6 +129,10 @@ ap.add_argument("--global-y", action="store_true", default=False,
                      "per-segment Y medians differ by a few px per segment, so every seam visibly bumps "
                      "the subject up/down ('jumpy cuts', Operator 2026-06-12). X stays per-segment. "
                      "Leave OFF for true multicam, where each angle needs its own eyeline.")
+ap.add_argument("--detect-every", type=int, default=2, dest="detect_every",
+                help="Run the face detector on every Nth frame and interpolate between (default 2; "
+                     "1 = every frame). The first frame after a cut and every frame after a miss are "
+                     "always detected. The path is smoothed over --smooth frames either way.")
 a = ap.parse_args()
 # Apply preset where not explicitly overridden; otherwise fall back to legacy defaults.
 _p = PRESETS[a.preset] if a.preset else {}
@@ -165,6 +170,7 @@ seg_ids = []  # which segment each frame belongs to (for per-segment Y-lock + sm
 cur_seg = 0
 _cut_frames = []          # cv2 frame indices where a camera switch begins
 _prev_thumb = None        # previous 64x36 grayscale thumbnail for cut detection
+_since, _det_seg = None, 0  # frames since the last detection that found the face; its segment
 while True:
     ok, fr = cap.read()
     if not ok: break
@@ -187,6 +193,12 @@ while True:
         _prev_thumb = thumb
     seg_ids.append(cur_seg)
     n += 1
+    if _since is not None and _det_seg == cur_seg and _since + 1 < a.detect_every:
+        # Between detections: leave a gap for the interpolation below. It counts as a hit because
+        # the last detection was one, so the hit rate still means "share of frames on a face".
+        xs.append(np.nan); ys.append(np.nan)
+        _since += 1; hits += 1
+        continue
     _, faces = det.detect(small)
     cand = []
     if faces is not None:
@@ -206,8 +218,10 @@ while True:
         xc = (pick[0] + pick[2] / 2) if a.xcenter == "box" else float(pick[8])
         xs.append(xc / sc); ys.append(float(pick[5] + pick[7]) / 2 / sc)
         last = float(pick[8]); hits += 1
+        _since, _det_seg = 0, cur_seg
     else:
         xs.append(np.nan); ys.append(np.nan)
+        _since = None
 cap.release()
 if a.scene_split:
     print(f"scene-split: {len(_cut_frames)+1} segments, cuts at frames {_cut_frames}", flush=True)
