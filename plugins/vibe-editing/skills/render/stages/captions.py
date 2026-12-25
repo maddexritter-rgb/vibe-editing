@@ -75,6 +75,7 @@ _DEPS = [
     SPICE_CAPTION,
     _acq("caption-clips/scripts/spice_format.py"),
     _acq("caption-clips/scripts/generate_spice.py"),
+    _acq("caption-clips/scripts/shadow_band.py"),
     _acq("caption-clips/scripts/agent_style.py"),
 ]
 

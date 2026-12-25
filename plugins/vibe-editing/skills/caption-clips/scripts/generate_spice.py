@@ -695,39 +695,21 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             # One white blob (from the shadow ASS) -> two independently blurred/offset layers:
             #   WIDE (soft, underneath) then TIGHT (dense, on top) -> crisp text on top.
             # Each layer: gblur(sigma) -> curves(intensity) -> alphamerge w/ solid black -> overlay(dx,dy).
-            sh_sub  = str(shadow_ass_path).replace(":", r"\:")
-            sh2_sub = str(shadow2_ass_path).replace(":", r"\:")
-            tx_sub  = str(text_ass_path).replace(":", r"\:")
+            # Only the strip captions occupy is blurred (see shadow_band.py), wide blurs at quarter size.
+            from shadow_band import shadow_band, shadow_graph
+            layers = [dict(ass=shadow_ass_path, sigma=pr_sh_sigma, intensity=pr_sh_intensity,
+                           dx=pr_sh_dx, dy=pr_sh_dy)]
             if pr_sh2_enabled:
-                fc = (
-                    f"[0:v]split=5[video][bw][sw][bt][st];"
-                    # LAYER 1 (drawn first/underneath) — blob border = pr_sh_border
-                    f"[bw]drawbox=c=black:t=fill[bwk];"
-                    f"[bwk]ass='{sh_sub}':fontsdir='{fdir}'[wob_w];"
-                    f"[wob_w]gblur=sigma={pr_sh_sigma},curves=all='0/0 1/{pr_sh_intensity:.2f}'[glow_w];"
-                    f"[sw]drawbox=c=black:t=fill,format=yuva444p[sbk_w];"
-                    f"[sbk_w][glow_w]alphamerge[layer_w];"
-                    f"[video][layer_w]overlay=x={pr_sh_dx}:y={pr_sh_dy}:format=auto:shortest=1[v1];"
-                    # LAYER 2 (drawn over layer 1) — blob border = pr_sh2_border
-                    f"[bt]drawbox=c=black:t=fill[btk];"
-                    f"[btk]ass='{sh2_sub}':fontsdir='{fdir}'[wob_t];"
-                    f"[wob_t]gblur=sigma={pr_sh2_sigma},curves=all='0/0 1/{pr_sh2_intensity:.2f}'[glow_t];"
-                    f"[st]drawbox=c=black:t=fill,format=yuva444p[sbk_t];"
-                    f"[sbk_t][glow_t]alphamerge[layer_t];"
-                    f"[v1][layer_t]overlay=x={pr_sh2_dx}:y={pr_sh2_dy}:format=auto:shortest=1[v2];"
-                    f"[v2]ass='{tx_sub}':fontsdir='{fdir}'[final]"
-                )
-            else:
-                fc = (
-                    f"[0:v]split=3[video][forblack][forsolid];"
-                    f"[forblack]drawbox=c=black:t=fill[black1];"
-                    f"[black1]ass='{sh_sub}':fontsdir='{fdir}'[white_on_black];"
-                    f"[white_on_black]gblur=sigma={pr_sh_sigma},curves=all='0/0 1/{pr_sh_intensity:.2f}'[glow];"
-                    f"[forsolid]drawbox=c=black:t=fill,format=yuva444p[solid_black];"
-                    f"[solid_black][glow]alphamerge[shadow_layer];"
-                    f"[video][shadow_layer]overlay=x={pr_sh_dx}:y={pr_sh_dy}:format=auto:shortest=1[with_shadow];"
-                    f"[with_shadow]ass='{tx_sub}':fontsdir='{fdir}'[final]"
-                )
+                layers.append(dict(ass=shadow2_ass_path, sigma=pr_sh2_sigma, intensity=pr_sh2_intensity,
+                                   dx=pr_sh2_dx, dy=pr_sh2_dy))
+            fps, dur = subprocess.run(
+                ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                 "stream=r_frame_rate:format=duration", "-of", "default=nk=1:nw=1", str(a.burn)],
+                capture_output=True, text=True, check=True).stdout.split()[:2]
+            band = shadow_band([l["ass"] for l in layers], fdir, W, H, fps, dur,
+                               max(l["sigma"] for l in layers))
+            print(f"premiere gblur: shading rows {band[0]}-{band[0] + band[1]} of {H}")
+            fc = shadow_graph(layers, text_ass_path, fdir, band, W)
             r = subprocess.run([
                 "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
                 "-i", str(a.burn),
